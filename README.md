@@ -117,8 +117,9 @@ Without `std`, the global progress bar and the logger are unavailable: create a 
 `ProgressBar::with_output`, giving it anything implementing `core::fmt::Write` (a UART, an RTT channel...) and a clock.
 Any `Fn() -> Duration` is a clock, so you can plug your hardware timer in. Use `NoClock` if you don't need ETA.
 
-The bar keeps the action text as given to `set_action`, in a type you choose: `&'static str` for literals,
+The bar keeps the action text as given to `set_action_from`, in a type you choose: `&'static str` for literals,
 a `heapless::String`, or `alloc::string::String` if you have an allocator.
+`set_action`, which takes a `&str`, exists only on bars that store the action in a `String`.
 
 ```rust
 use core::{fmt, time::Duration};
@@ -145,7 +146,7 @@ fn uptime() -> Duration {
 
 let mut progress_bar = ProgressBar::<_, _, &'static str>::with_output(64, Uart, uptime as fn() -> Duration);
 progress_bar.enable_eta(0.2);
-progress_bar.set_action("Flashing", Color::Blue, Style::Bold);
+progress_bar.set_action_from("Flashing", Color::Blue, Style::Bold);
 
 for sector in 0..64 {
     // write sector

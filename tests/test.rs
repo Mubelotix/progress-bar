@@ -41,3 +41,13 @@ fn test() {
     }
     test.print_final_info("Loading", "Load complete", Color::LightGreen, Style::Bold);
 }
+
+/// The signature of `set_action` is the one of version 1.6.0, so existing callers still compile.
+#[test]
+fn set_action_signature() {
+    let set_action: fn(&mut ProgressBar, &str, Color, Style) = ProgressBar::set_action;
+    let action: Box<str> = "Loading".into();
+    let mut progress_bar = ProgressBar::new(10);
+    set_action(&mut progress_bar, &action, Color::Blue, Style::Bold);
+    progress_bar.set_action(&action, Color::Blue, Style::Bold);
+}

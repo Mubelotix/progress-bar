@@ -143,6 +143,16 @@ impl<C: Clock> ProgressBar<Stdout, C> {
     }
 }
 
+#[cfg(feature = "std")]
+impl<W: Output, C: Clock> ProgressBar<W, C, String> {
+    /// Set the global action displayed before the progress bar.
+    ///
+    /// The action is copied into a `String`, and padded or truncated to the action width when the bar is drawn.
+    pub fn set_action(&mut self, a: &str, c: Color, s: Style) {
+        self.set_action_from(a, c, s);
+    }
+}
+
 impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// Creates a progress bar rendering to `output` and using `clock` for ETA estimation.
     ///
@@ -150,7 +160,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// Pass [`NoClock`](crate::NoClock) if you don't need ETA.
     ///
     /// The type of the action text, `A`, usually has to be given explicitly:
-    /// it is the type in which [`set_action`](ProgressBar::set_action) stores its argument.
+    /// it is the type in which [`set_action_from`](ProgressBar::set_action_from) stores its argument.
     ///
     /// ```
     /// use core::fmt;
@@ -169,7 +179,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// impl Output for Buffer {}
     ///
     /// let mut progress_bar = ProgressBar::<_, _, &'static str>::with_output(10, Buffer::default(), NoClock);
-    /// progress_bar.set_action("Loading", Color::Blue, Style::Bold);
+    /// progress_bar.set_action_from("Loading", Color::Blue, Style::Bold);
     /// progress_bar.inc();
     /// assert!(progress_bar.into_output().0.contains("1/10"));
     /// ```
@@ -300,11 +310,11 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         Sgr(code, self.colors)
     }
 
-    /// Set the global action displayed before the progress bar.
+    /// Set the global action displayed before the progress bar, stored as an `A`.
     ///
-    /// The action is stored as an `A` (a `String` with `ProgressBar::new`), and padded or truncated
-    /// to the action width when the bar is drawn.
-    pub fn set_action(&mut self, a: impl Into<A>, c: Color, s: Style) {
+    /// Use it when the action is not a `String`, e.g. a `&'static str` or a `heapless::String`.
+    /// The action is padded or truncated to the action width when the bar is drawn.
+    pub fn set_action_from(&mut self, a: impl Into<A>, c: Color, s: Style) {
         self.action = Some(a.into());
         self.action_color = c;
         self.action_style = s;
@@ -439,7 +449,7 @@ mod tests {
         let mut pb = ProgressBar::<_, _, &str>::with_output(4, String::new(), NoClock);
         pb.set_colors(false);
         pb.set_width(4);
-        pb.set_action("Loading", Color::Blue, Style::Bold);
+        pb.set_action_from("Loading", Color::Blue, Style::Bold);
         pb.print_info("Hi", "there", Color::Red, Style::Normal);
         let out = pb.into_output();
         assert!(out.ends_with("          Hi there\x1B[K\n     Loading\x1B[K [    ] 0/4\n\x1B[1A"));

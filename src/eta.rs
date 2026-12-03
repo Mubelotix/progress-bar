@@ -1,8 +1,8 @@
 //! Estimation of the remaining time (ETA).
 
 use crate::style::{Color, Style};
-use std::fmt;
-use std::time::Duration;
+use core::fmt;
+use core::time::Duration;
 
 /// The state of the ETA estimation of a [`ProgressBar`](crate::pb::ProgressBar).
 ///
@@ -105,6 +105,7 @@ fn ceil_usize(x: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::string::ToString;
 
     #[test]
     fn ceil() {

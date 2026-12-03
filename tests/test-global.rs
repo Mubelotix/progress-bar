@@ -1,3 +1,5 @@
+#![cfg(feature = "std")]
+
 #[test]
 fn test() {
     use progress_bar::*;

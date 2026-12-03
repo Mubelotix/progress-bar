@@ -1,6 +1,8 @@
 //! `cargo test` only captures output written with `print!` and friends. Writing to `io::stdout()`
 //! directly bypasses it, and the bar would then leak into the test output.
 
+#![cfg(feature = "std")]
+
 use progress_bar::{pb::ProgressBar, Color, Style};
 use std::process::Command;
 

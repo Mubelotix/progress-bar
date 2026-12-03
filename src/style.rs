@@ -1,6 +1,6 @@
 //! A module containing style and color enums.
 
-use std::fmt;
+use core::fmt;
 
 #[derive(Debug, Copy, Clone)]
 pub enum Color {
@@ -103,6 +103,7 @@ impl<T: fmt::Display> fmt::Display for Sgr<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::string::ToString;
 
     #[test]
     fn sgr() {

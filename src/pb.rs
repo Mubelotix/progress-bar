@@ -59,6 +59,13 @@ impl<F: Fn(&mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display for DisplayFn<F
     }
 }
 
+/// Returns the progress at which `column` of a bar `width` columns wide starts to fill.
+///
+/// The product is computed in `u128`, because `column * max` can overflow `usize`, especially on 32-bit targets.
+fn column_start(column: usize, max: usize, width: usize) -> u128 {
+    column as u128 * max as u128 / width as u128
+}
+
 /// Right-aligns `text`, padded or truncated to exactly `width` characters.
 fn write_sized(out: &mut impl Write, text: &str, width: usize) -> fmt::Result {
     write!(out, "{text:>width$.width$}")
@@ -344,9 +351,10 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         write!(out, "{}\x1B[K", self.sgr(RESET))?;
 
         out.write_str(" [")?;
+        let progress = self.progress as u128;
         for i in 0..self.width {
-            if i*self.max/self.width < self.progress {
-                if (i+1)*self.max/self.width >= self.progress {
+            if column_start(i, self.max, self.width) < progress {
+                if column_start(i + 1, self.max, self.width) >= progress {
                     out.write_char('>')?;
                 } else {
                     out.write_char('=')?;
@@ -448,6 +456,19 @@ mod tests {
         let out = pb.into_output();
         assert!(out.contains("A very long \x1B[0m\x1B[K [>   ] 1/4"));
         assert!(out.contains("          Hi\x1B[0m there\x1B[K\n"));
+    }
+
+    #[test]
+    fn large_total() {
+        for max in [100_000_000, usize::MAX] {
+            let mut pb = ProgressBar::<_, _, &str>::with_output(max, String::new(), NoClock);
+            pb.set_colors(false);
+            pb.set_progress_style(ProgressStyle::Empty);
+            pb.set_progress(max / 2);
+            let out = pb.into_output();
+            let bar = format!(" [{}>{}] ", "=".repeat(24), " ".repeat(25));
+            assert!(out.ends_with(&format!("{bar}\n\x1B[1A")), "{out:?}");
+        }
     }
 
     #[test]

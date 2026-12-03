@@ -1,4 +1,5 @@
-#![doc = include_str!("../README.md")]
+// Some README examples need the logger. Test them together when it is enabled.
+#![cfg_attr(any(not(doctest), feature = "logger"), doc = include_str!("../README.md"))]
 #![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(all(test, not(feature = "std")))]

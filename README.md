@@ -24,8 +24,6 @@ It can estimate and display the remaining time, and includes logging utilities t
 The crate offers a global progress bar interface for convenience, so you don't have to manually manage `ProgressBar` instances.
 
 ```rust
-# #[cfg(feature = "std")]
-# {
 use progress_bar::*;
 use std::{thread::sleep, time::Duration};
 
@@ -49,7 +47,6 @@ for i in 0..81 {
 }
 
 finalize_progress_bar();
-# }
 ```
 
 ### Logging with the progress bar
@@ -60,15 +57,12 @@ To avoid this, you can use the `print_progress_bar_info` function to log message
 #### Basic usage
 
 ```rust
-# #[cfg(feature = "std")]
-# {
 use progress_bar::*;
 
 init_progress_bar(100);
 
 print_progress_bar_info("Loading", "website https://example.com", Color::Blue, Style::Bold);
 print_progress_bar_info("Failed", "to load https://zefzef.zef", Color::Red, Style::Normal);
-# }
 ```
 
 If you find this syntax too verbose, the crate allows you to use the progress bar as a logger directly.
@@ -81,8 +75,6 @@ progress_bar = { version = "*", features = ["logger"] }
 ```
 
 ```rust
-# #[cfg(feature = "logger")]
-# {
 use progress_bar::*;
 use log::*;
 
@@ -91,7 +83,6 @@ init_progress_bar(100);
 
 info!("Loading website https://example.com");
 warn!("Failed to load https://zefzef.zef");
-# }
 ```
 
 #### Integrating with `env_logger`
@@ -99,8 +90,6 @@ warn!("Failed to load https://zefzef.zef");
 It is also possible to set another logger to handle calls to logging functions, while 
 
 ```rust
-# #[cfg(feature = "logger")]
-# {
 use progress_bar::*;
 use env_logger::Env;
 use log::*;
@@ -110,7 +99,6 @@ init_logger_with_inner(inner).unwrap();
 
 info!("Loading website https://example.com");
 warn!("Failed to load https://zefzef.zef");
-# }
 ```
 
 <!-- 

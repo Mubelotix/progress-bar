@@ -104,4 +104,8 @@ warn!("Failed to load https://zefzef.zef");
 TODO: Show the fallback logger
 -->
 
+## Refreshing the demo GIF
+
+With [VHS](https://github.com/charmbracelet/vhs), `ttyd`, and `ffmpeg` installed, run `vhs media/demo.tape` from the repository root. This builds and runs the Rust demo and overwrites `media/demo.gif`.
+
 License: MIT

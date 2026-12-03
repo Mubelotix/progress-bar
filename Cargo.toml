@@ -21,6 +21,10 @@ std = []
 logger = ["std", "log"]
 
 [[example]]
+name = "demo"
+required-features = ["std"]
+
+[[example]]
 name = "logger"
 required-features = ["logger"]
 

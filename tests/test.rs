@@ -1,3 +1,5 @@
+#![cfg(feature = "std")]
+
 use progress_bar::pb::ProgressBar;
 use progress_bar::style::{Color, Style};
 use std::time;

@@ -102,9 +102,10 @@ fn ceil_usize(x: f64) -> usize {
     }
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::string::ToString;
 
     #[test]
     fn ceil() {

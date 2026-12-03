@@ -100,9 +100,10 @@ impl<T: fmt::Display> fmt::Display for Sgr<T> {
     }
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::string::ToString;
 
     #[test]
     fn sgr() {

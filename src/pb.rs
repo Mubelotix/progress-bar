@@ -16,7 +16,7 @@ macro_rules! define_progress_bar {
         /// It renders to an [`Output`] (stdout by default) and uses a [`Clock`] for ETA estimation.
         /// Use [`ProgressBar::with_output`] to render somewhere else, e.g. a UART on `no_std` targets.
         ///
-        /// The action text is stored as an `A`, so the caller decides how it is allocated: a [`String`]
+        /// The action text is stored as an `A`, so the caller decides how it is allocated: a `String`
         /// by default with `std`, or e.g. a `&'static str` or a `heapless::String` without allocator.
         pub struct ProgressBar<$($generics)*> {
             max: usize,
@@ -146,12 +146,25 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// it is the type in which [`set_action`](ProgressBar::set_action) stores its argument.
     ///
     /// ```
-    /// use progress_bar::{pb::ProgressBar, Color, NoClock, Style};
+    /// use core::fmt;
+    /// use progress_bar::{pb::ProgressBar, Color, NoClock, Output, Style};
     ///
-    /// let mut progress_bar = ProgressBar::<_, _, &'static str>::with_output(10, String::new(), NoClock);
+    /// #[derive(Default)]
+    /// struct Buffer(String);
+    ///
+    /// impl fmt::Write for Buffer {
+    ///     fn write_str(&mut self, text: &str) -> fmt::Result {
+    ///         self.0.push_str(text);
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// impl Output for Buffer {}
+    ///
+    /// let mut progress_bar = ProgressBar::<_, _, &'static str>::with_output(10, Buffer::default(), NoClock);
     /// progress_bar.set_action("Loading", Color::Blue, Style::Bold);
     /// progress_bar.inc();
-    /// assert!(progress_bar.into_output().contains("1/10"));
+    /// assert!(progress_bar.into_output().0.contains("1/10"));
     /// ```
     pub fn with_output(max: usize, output: W, clock: C) -> Self {
         ProgressBar {
@@ -282,7 +295,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 
     /// Set the global action displayed before the progress bar.
     ///
-    /// The action is stored as an `A` (a [`String`] with [`ProgressBar::new`]), and padded or truncated
+    /// The action is stored as an `A` (a `String` with `ProgressBar::new`), and padded or truncated
     /// to the action width when the bar is drawn.
     pub fn set_action(&mut self, a: impl Into<A>, c: Color, s: Style) {
         self.action = Some(a.into());

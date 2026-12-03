@@ -27,6 +27,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - name: Run host tests without std
+      run: cargo test --verbose --no-default-features
     - name: Install embedded target
       run: rustup target add thumbv7em-none-eabihf
     - name: Build without std

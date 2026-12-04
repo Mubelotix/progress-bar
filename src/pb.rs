@@ -29,6 +29,7 @@ macro_rules! define_progress_bar {
             action_width: usize,
             eta: Option<EtaData>,
             colors: bool,
+            ansi: bool,
             output: RefCell<W>,
             clock: C,
         }
@@ -77,6 +78,7 @@ impl ProgressBar {
     /// You will need to call inc method when an action is completed and the bar progress will be incremented by 1.  
     /// Don't print things with print macro while the bar is running; use the print_info method instead.  
     /// Colors and styles are disabled when the `NO_COLOR` environment variable is set (see [ProgressBar::set_colors]).  
+    /// On Linux, macOS, and Windows, stdout without ANSI support receives plain log lines and a final snapshot.
     /// 
     /// # Example
     /// 
@@ -195,6 +197,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             action_width: 12,
             eta: None,
             colors: default_colors(),
+            ansi: output.supports_ansi(),
             output: RefCell::new(output),
             clock,
         }
@@ -301,13 +304,19 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// By default, they are enabled unless the [`NO_COLOR`](https://no-color.org/) environment variable is set
     /// to a non-empty value (checked with the `std` feature only).
     /// Use this to apply a user preference (like a `--color` flag) that takes precedence.
+    /// Plain output sinks never emit styling.
     pub fn set_colors(&mut self, enabled: bool) {
         self.colors = enabled;
         self.display();
     }
 
     fn sgr<T: fmt::Display>(&self, code: T) -> Sgr<T> {
-        Sgr(code, self.colors)
+        Sgr(code, self.ansi && self.colors)
+    }
+
+    #[cfg(all(feature = "logger", any(windows, target_os = "linux", target_os = "macos")))]
+    pub(crate) fn supports_ansi(&self) -> bool {
+        self.ansi
     }
 
     /// Set the global action displayed before the progress bar, stored as an `A`.
@@ -325,7 +334,8 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         let line = DisplayFn(|f| {
             write!(f, "{}{}", self.sgr(info_style), self.sgr(info_color))?;
             write_sized(f, info_name, self.action_width)?;
-            writeln!(f, "{} {text}\x1B[K", self.sgr(RESET))
+            let clear = if self.ansi { "\x1B[K" } else { "" };
+            writeln!(f, "{} {text}{clear}", self.sgr(RESET))
         });
         let _ = write!(self.output.borrow_mut(), "{line}");
     }
@@ -346,10 +356,12 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.display();
     }
 
-    /// Display the bar
+    /// Redraw the bar on ANSI-capable output and flush any pending output.
     pub fn display(&self) {
         let out = &mut *self.output.borrow_mut();
-        let _ = write!(out, "{}", DisplayFn(|f| self.render(f)));
+        if self.ansi {
+            let _ = write!(out, "{}", DisplayFn(|f| self.render(f)));
+        }
         out.flush();
     }
 
@@ -358,7 +370,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         if let Some(action) = &self.action {
             write_sized(out, action.as_ref(), self.action_width)?;
         }
-        write!(out, "{}\x1B[K", self.sgr(RESET))?;
+        if self.ansi {
+            write!(out, "{}\x1B[K", self.sgr(RESET))?;
+        }
 
         out.write_str(" [")?;
         let progress = self.progress as u128;
@@ -384,7 +398,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         }
 
         if let Some(eta) = &self.eta && let Some(remaining) = eta.remaining(self.progress, self.max) {
-            let styled = self.colors && (eta.color.is_some() || eta.style.is_some());
+            let styled = self.ansi && self.colors && (eta.color.is_some() || eta.style.is_some());
             out.write_char(' ')?;
             if styled {
                 if let Some(style) = eta.style {
@@ -401,15 +415,20 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
                 out.write_str(RESET)?;
             }
         }
-        out.write_str("\n\x1B[1A")
+        out.write_str(if self.ansi { "\n\x1B[1A" } else { "\n" })
     }
     
-    /// Mark the end of the progress bar - updates will make a 'new' bar
+    /// Mark the end of the progress bar. On plain sinks, writes a final snapshot.
     pub fn finalize(&mut self) {
+        if !self.ansi {
+            let _ = write!(self.output.borrow_mut(), "{}", DisplayFn(|f| self.render(f)));
+        }
         self.progress = 0;
         self.eta = None;
         let out = self.output.get_mut();
-        let _ = out.write_char('\n');
+        if self.ansi {
+            let _ = out.write_char('\n');
+        }
         out.flush();
     }
 }
@@ -453,6 +472,35 @@ mod tests {
         pb.print_info("Hi", "there", Color::Red, Style::Normal);
         let out = pb.into_output();
         assert!(out.ends_with("          Hi there\x1B[K\n     Loading\x1B[K [    ] 0/4\n\x1B[1A"));
+    }
+
+    #[test]
+    fn plain_output_logs_and_shows_only_final_progress() {
+        #[derive(Default)]
+        struct Plain(String);
+
+        impl fmt::Write for Plain {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                self.0.write_str(text)
+            }
+        }
+
+        impl Output for Plain {
+            fn supports_ansi(&self) -> bool {
+                false
+            }
+        }
+
+        let mut pb = ProgressBar::<_, _, &str>::with_output(4, Plain::default(), NoClock);
+        pb.set_colors(true);
+        pb.set_width(4);
+        pb.set_action_from("Loading", Color::Blue, Style::Bold);
+        pb.inc();
+        pb.print_info("Hi", "there", Color::Red, Style::Normal);
+        pb.inc();
+        pb.finalize();
+        assert_eq!(pb.progress(), 0);
+        assert_eq!(pb.into_output().0, "          Hi there\n     Loading [=>  ] 2/4\n");
     }
 
     #[test]

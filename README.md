@@ -5,7 +5,7 @@
 A simple and elegant crate for displaying progress bars in the terminal.
 It can estimate and display the remaining time, and includes logging utilities that integrate cleanly with your progress bar output.
 
-⚠️ Note: This crate currently supports Unix-based systems only. It can also run on `no_std` targets, see [`no_std` / embedded usage](#no_std--embedded-usage).
+Supports Linux, macOS, Windows, and [`no_std` targets](#no_std--embedded-usage).
 
 ## Features
 

@@ -23,6 +23,14 @@ use core::fmt;
 /// impl Output for Uart {}
 /// ```
 pub trait Output: fmt::Write {
+    /// Whether this sink supports ANSI styling and cursor movement.
+    ///
+    /// Defaults to `true`. A plain sink receives log lines and a final progress
+    /// snapshot instead of live redraws. This is checked when the bar is created.
+    fn supports_ansi(&self) -> bool {
+        true
+    }
+
     /// Flushes buffered output, called after each full redraw of the bar.
     fn flush(&mut self) {}
 }
@@ -53,8 +61,38 @@ impl fmt::Write for Stdout {
 
 #[cfg(feature = "std")]
 impl Output for Stdout {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn supports_ansi(&self) -> bool {
+        terminal_supports_ansi(&std::io::stdout())
+    }
+
     fn flush(&mut self) {
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }
+}
+
+#[cfg(all(feature = "std", any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn terminal_supports_ansi(stream: &impl std::io::IsTerminal) -> bool {
+    stream.is_terminal() && std::env::var_os("TERM").as_deref() != Some(std::ffi::OsStr::new("dumb"))
+}
+
+#[cfg(all(feature = "std", windows))]
+pub(crate) fn terminal_supports_ansi(stream: &(impl std::os::windows::io::AsHandle + std::io::IsTerminal)) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Console::{
+        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, SetConsoleMode,
+    };
+
+    let handle = stream.as_handle().as_raw_handle();
+    let mut mode = 0;
+    // The stream owns the borrowed handle, and `mode` is writable for the duration of the call.
+    if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
+        // Rust also recognizes MSYS/Cygwin terminal pipes, which already interpret ANSI.
+        return stream.is_terminal();
+    }
+
+    let ansi_mode = mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+    // Keep all existing console flags. Leave ANSI enabled since the console is shared with the host.
+    mode == ansi_mode || unsafe { SetConsoleMode(handle, ansi_mode) != 0 }
 }

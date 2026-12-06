@@ -1,14 +1,30 @@
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use crate::{pb::ProgressBar, style::{Color, Style}, ProgressStyle};
 
 pub static CURRENT_PROGRESS_BAR: LazyLock<Mutex<Option<ProgressBar>>> = LazyLock::new(|| Mutex::new(None));
 
+/// Locks the global progress bar.
+///
+/// A panic while the lock is held (for example a write to a closed stdout) poisons the mutex.
+/// The progress bar stays usable, so the poison is ignored instead of making every later call panic.
+fn current() -> MutexGuard<'static, Option<ProgressBar>> {
+    CURRENT_PROGRESS_BAR.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Calls `f` with the global progress bar, or prints an error that names `action` if there is none.
+fn with_progress_bar(action: &str, f: impl FnOnce(&mut ProgressBar)) {
+    match current().as_mut() {
+        Some(progress_bar) => f(progress_bar),
+        None => eprintln!("ERROR: Unable to {action} (no progress bar)"),
+    }
+}
+
 pub fn has_progress_bar() -> bool {
-    CURRENT_PROGRESS_BAR.lock().unwrap().is_some()
+    current().is_some()
 }
 
 pub fn set_progress_bar(progress_bar: ProgressBar) {
-    *CURRENT_PROGRESS_BAR.lock().unwrap() = Some(progress_bar);
+    *current() = Some(progress_bar);
 }
 
 pub fn init_progress_bar(max: usize) {
@@ -26,11 +42,11 @@ pub fn init_progress_bar_with_eta(smoothing_factor: f64, max: usize) {
 }
 
 pub fn get_progress_bar_progress() -> Option<usize> {
-    (*CURRENT_PROGRESS_BAR.lock().unwrap()).as_ref().map(|progress_bar| progress_bar.progress())
+    current().as_ref().map(|progress_bar| progress_bar.progress())
 }
 
 pub fn get_progress_bar_max() -> Option<usize> {
-    (*CURRENT_PROGRESS_BAR.lock().unwrap()).as_ref().map(|progress_bar| progress_bar.max())
+    current().as_ref().map(|progress_bar| progress_bar.max())
 }
 
 #[deprecated(note = "Use set_progress_bar_progress instead")]
@@ -39,114 +55,69 @@ pub fn set_progress_bar_progression(progress: usize) {
 }
 
 pub fn set_progress_bar_progress(progress: usize) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_progress(progress),
-        None => eprintln!("ERROR: Unable to set progress bar progress (no progress bar)"),
-    }
+    with_progress_bar("set progress bar progress", |progress_bar| progress_bar.set_progress(progress));
 }
 
 pub fn inc_progress_bar() {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.inc(),
-        None => eprintln!("ERROR: Unable to increase progress bar progress (no progress bar)"),
-    }
+    with_progress_bar("increase progress bar progress", |progress_bar| progress_bar.inc());
 }
 
 pub fn set_progress_bar_width(width: usize) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_width(width),
-        None => eprintln!("ERROR: Unable to set progress bar width (no progress bar)"),
-    }
+    with_progress_bar("set progress bar width", |progress_bar| progress_bar.set_width(width));
 }
 
 pub fn set_action_width(width: usize) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_action_width(width),
-        None => eprintln!("ERROR: Unable to set action width (no progress bar)"),
-    }
+    with_progress_bar("set action width", |progress_bar| progress_bar.set_action_width(width));
 }
 
 pub fn set_progress_bar_max(max: usize) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_max(max),
-        None => eprintln!("ERROR: Unable to set progress bar max (no progress bar)"),
-    }
+    with_progress_bar("set progress bar max", |progress_bar| progress_bar.set_max(max));
 }
 
 /// Warning: This resets progress to 0
 pub fn enable_eta(smoothing_factor: f64) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.enable_eta(smoothing_factor),
-        None => eprintln!("ERROR: Unable to enable ETA (no progress bar)"),
-    }
+    with_progress_bar("enable ETA", |progress_bar| progress_bar.enable_eta(smoothing_factor));
 }
 
 pub fn disable_eta() {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.disable_eta(),
-        None => eprintln!("ERROR: Unable to disable ETA (no progress bar)"),
-    }
+    with_progress_bar("disable ETA", |progress_bar| progress_bar.disable_eta());
 }
 
 pub fn set_eta_style(color: Color, style: Style) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_eta_style(color, style),
-        None => eprintln!("ERROR: Unable to set ETA style (no progress bar)"),
-    }
+    with_progress_bar("set ETA style", |progress_bar| progress_bar.set_eta_style(color, style));
 }
 
 pub fn reset_eta_style() {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.reset_eta_style(),
-        None => eprintln!("ERROR: Unable to reset ETA style (no progress bar)"),
-    }
+    with_progress_bar("reset ETA style", |progress_bar| progress_bar.reset_eta_style());
 }
 
 pub fn set_eta_update_period(period: std::time::Duration) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_eta_update_period(period),
-        None => eprintln!("ERROR: Unable to set ETA update period (no progress bar)"),
-    }
+    with_progress_bar("set ETA update period", |progress_bar| progress_bar.set_eta_update_period(period));
 }
 
 pub fn set_progress_style(style: ProgressStyle) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_progress_style(style),
-        None => eprintln!("ERROR: Unable to set progress bar style (no progress bar)"),
-    }
+    with_progress_bar("set progress bar style", |progress_bar| progress_bar.set_progress_style(style));
 }
 
 /// See [ProgressBar::set_colors]
 pub fn set_progress_bar_colors(enabled: bool) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_colors(enabled),
-        None => eprintln!("ERROR: Unable to set progress bar colors (no progress bar)"),
-    }
+    with_progress_bar("set progress bar colors", |progress_bar| progress_bar.set_colors(enabled));
 }
 
 pub fn print_progress_bar_info(info_name: &str, text: &str, info_color: Color, info_style: Style) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.print_info(info_name, text, info_color, info_style),
-        None => eprintln!("ERROR: Unable to print progress bar info (no progress bar)"),
-    }
+    with_progress_bar("print progress bar info", |progress_bar| progress_bar.print_info(info_name, text, info_color, info_style));
 }
 
 pub fn set_progress_bar_action(action: &str, color: Color, style: Style) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.set_action(action, color, style),
-        None => eprintln!("ERROR: Unable to set progress bar action (no progress bar)"),
-    }
+    with_progress_bar("set progress bar action", |progress_bar| progress_bar.set_action(action, color, style));
 }
 
 pub fn print_progress_bar_final_info(info_name: &str, text: &str, info_color: Color, info_style: Style) {
-    match *CURRENT_PROGRESS_BAR.lock().unwrap() {
-        Some(ref mut progress_bar) => progress_bar.print_final_info(info_name, text, info_color, info_style),
-        None => eprintln!("ERROR: Unable to print progress bar final info (no progress bar)"),
-    }
+    with_progress_bar("print progress bar final info", |progress_bar| progress_bar.print_final_info(info_name, text, info_color, info_style));
 }
 
 pub fn finalize_progress_bar() {
-    match CURRENT_PROGRESS_BAR.lock().unwrap().take() {
+    match current().take() {
         Some(mut progress_bar) => progress_bar.finalize(),
         None => eprintln!("ERROR: Unable to finalize progress bar (no progress bar)"),
     }

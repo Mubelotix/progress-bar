@@ -3,6 +3,7 @@ use crate::eta::Remaining;
 pub use crate::eta::EtaData;
 use crate::output::Output;
 use crate::style::*;
+use crate::text::{write_decimal, write_filled, write_sized, write_spaces};
 use core::cell::{Cell, RefCell};
 use core::fmt::{self, Write};
 use core::time::Duration;
@@ -89,20 +90,6 @@ fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
     (filled, progress <= max)
 }
 
-/// Writes `count` times the ASCII character that fills `run`.
-fn write_run(out: &mut dyn Write, run: &str, mut count: usize) -> fmt::Result {
-    while count > 0 {
-        let chunk = count.min(run.len());
-        // `get` can't fail, because `run` is ASCII. Unlike indexing, it has no panic path.
-        out.write_str(run.get(..chunk).unwrap_or(run))?;
-        count -= chunk;
-    }
-    Ok(())
-}
-
-const FILLED: &str = "================================================================";
-const EMPTY: &str = "                                                                ";
-
 const INVALID: (usize, usize) = (1, 0);
 
 /// Inclusive range of progress values with identical fill, tip and numeric label.
@@ -133,11 +120,6 @@ fn bounds(p: usize, max: usize, width: usize, style: &ProgressStyle) -> (usize, 
         }
     }
     (lo, hi)
-}
-
-/// Right-aligns `text`, padded or truncated to exactly `width` characters.
-fn write_sized(out: &mut dyn Write, text: &str, width: usize) -> fmt::Result {
-    write!(out, "{text:>width$.width$}")
 }
 
 #[cfg(feature = "std")]
@@ -410,8 +392,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.display();
     }
 
-    fn sgr<T: fmt::Display>(&self, code: T) -> Sgr<T> {
-        Sgr(code, self.ansi && self.colors)
+    /// Returns the SGR escape sequence `code`, or nothing if colors are disabled.
+    fn sgr(&self, code: &'static str) -> &'static str {
+        if self.ansi && self.colors { code } else { "" }
     }
 
     #[cfg(feature = "logger")]
@@ -433,10 +416,13 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 
     fn write_info(&self, info_name: &str, text: impl fmt::Display, info_color: Color, info_style: Style) {
         let line = DisplayFn(|f| {
-            write!(f, "{}{}", self.sgr(info_style), self.sgr(info_color))?;
+            f.write_str(self.sgr(info_style.code()))?;
+            f.write_str(self.sgr(info_color.code()))?;
             write_sized(f, info_name, self.action_width)?;
-            let clear = if self.ansi { "\x1B[K" } else { "" };
-            writeln!(f, "{} {text}{clear}", self.sgr(RESET))
+            f.write_str(self.sgr(RESET))?;
+            f.write_char(' ')?;
+            fmt::Display::fmt(&text, f)?;
+            f.write_str(if self.ansi { "\x1B[K\n" } else { "\n" })
         });
         let _ = write!(self.output.borrow_mut(), "{line}");
         // the info line replaced the bar
@@ -514,28 +500,35 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 
     /// Writes the bar line.
     fn render(&self, out: &mut dyn Write, remaining: Option<Remaining>) -> fmt::Result {
-        write!(out, "{}{}", self.sgr(self.action_style), self.sgr(self.action_color))?;
+        out.write_str(self.sgr(self.action_style.code()))?;
+        out.write_str(self.sgr(self.action_color.code()))?;
         if let Some(action) = &self.action {
             write_sized(out, action.as_ref(), self.action_width)?;
         }
         if self.ansi {
-            write!(out, "{}\x1B[K", self.sgr(RESET))?;
+            out.write_str(self.sgr(RESET))?;
+            out.write_str("\x1B[K")?;
         }
 
         out.write_str(" [")?;
         let (filled, tip) = filled_columns(self.progress, self.max, self.width);
-        write_run(out, FILLED, filled - usize::from(tip))?;
+        write_filled(out, filled - usize::from(tip))?;
         if tip {
             out.write_char('>')?;
         }
-        write_run(out, EMPTY, self.width - filled)?;
+        write_spaces(out, self.width - filled)?;
 
         out.write_str("] ")?;
         match self.progress_style {
-            ProgressStyle::Number => write!(out, "{}/{}", self.progress, self.max)?,
+            ProgressStyle::Number => {
+                write_decimal(out, self.progress)?;
+                out.write_char('/')?;
+                write_decimal(out, self.max)?;
+            }
             ProgressStyle::Percentage => if self.max != 0 {
                 let percentage = self.progress as u128 * 100 / self.max as u128;
-                write!(out, "{}%", usize::try_from(percentage).unwrap_or(usize::MAX))?;
+                write_decimal(out, usize::try_from(percentage).unwrap_or(usize::MAX))?;
+                out.write_char('%')?;
             }
             ProgressStyle::Empty => (),
         }
@@ -545,14 +538,16 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             out.write_char(' ')?;
             if styled {
                 if let Some(style) = self.eta_style {
-                    write!(out, "{style}")?;
+                    out.write_str(style.code())?;
                 }
                 if let Some(color) = self.eta_color {
-                    write!(out, "{color}")?;
+                    out.write_str(color.code())?;
                 }
             }
 
-            write!(out, "(ETA {remaining})")?;
+            out.write_str("(ETA ")?;
+            remaining.write(out)?;
+            out.write_char(')')?;
 
             if styled {
                 out.write_str(RESET)?;
@@ -585,17 +580,6 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 mod tests {
     use super::*;
     use crate::NoClock;
-
-    #[test]
-    fn sized_text() {
-        let mut out = String::new();
-        write_sized(&mut out, "Loading", 12).unwrap();
-        write_sized(&mut out, "A very long action", 12).unwrap();
-        write_sized(&mut out, "Exactly12chr", 12).unwrap();
-        write_sized(&mut out, "Échec", 3).unwrap();
-        write_sized(&mut out, "Écriture télémétrie", 12).unwrap();
-        assert_eq!(out, "     LoadingA very long Exactly12chrÉchÉcriture tél");
-    }
 
     #[test]
     fn eta_after_final_info() {
@@ -681,22 +665,15 @@ mod tests {
                     }
                     let (filled, tip) = filled_columns(progress, max, width);
                     let mut actual = String::new();
-                    write_run(&mut actual, FILLED, filled - usize::from(tip)).unwrap();
+                    write_filled(&mut actual, filled - usize::from(tip)).unwrap();
                     if tip {
                         actual.push('>');
                     }
-                    write_run(&mut actual, EMPTY, width - filled).unwrap();
+                    write_spaces(&mut actual, width - filled).unwrap();
                     assert_eq!(actual, expected, "progress {progress}, max {max}, width {width}");
                 }
             }
         }
-    }
-
-    #[test]
-    fn wide_bar() {
-        let mut out = String::new();
-        write_run(&mut out, FILLED, 150).unwrap();
-        assert_eq!(out, "=".repeat(150));
     }
 
     #[test]

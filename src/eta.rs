@@ -1,5 +1,6 @@
 //! Estimation of the remaining time (ETA).
 
+use crate::text::write_decimal;
 use core::fmt;
 use core::time::Duration;
 
@@ -92,17 +93,25 @@ impl Remaining {
             _ => Self::Days(ceil_usize(remaining_time / 86400.)),
         }
     }
+
+    /// Writes the value and its unit.
+    pub(crate) fn write(&self, out: &mut dyn fmt::Write) -> fmt::Result {
+        let (value, unit) = match *self {
+            Self::Millis(value) => (value, "ms"),
+            Self::Seconds(value) => (value, "s"),
+            Self::Minutes(value) => (value, " minutes"),
+            Self::Hours(value) => (value, " hours"),
+            Self::Days(value) => (value, " days"),
+        };
+        write_decimal(out, value)?;
+        out.write_str(unit)
+    }
 }
 
+#[cfg(test)]
 impl fmt::Display for Remaining {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Millis(n) => write!(f, "{n}ms"),
-            Self::Seconds(n) => write!(f, "{n}s"),
-            Self::Minutes(n) => write!(f, "{n} minutes"),
-            Self::Hours(n) => write!(f, "{n} hours"),
-            Self::Days(n) => write!(f, "{n} days"),
-        }
+        self.write(f)
     }
 }
 

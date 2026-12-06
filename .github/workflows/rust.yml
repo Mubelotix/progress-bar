@@ -10,6 +10,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  other_targets:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install targets
+      run: rustup target add x86_64-unknown-freebsd wasm32-wasip2
+    - name: Check FreeBSD
+      run: cargo check --verbose --features logger --target x86_64-unknown-freebsd
+    - name: Check WASI
+      run: cargo check --verbose --features logger --target wasm32-wasip2
+
   build:
 
     strategy:

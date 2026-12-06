@@ -314,7 +314,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         Sgr(code, self.ansi && self.colors)
     }
 
-    #[cfg(all(feature = "logger", any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(feature = "logger")]
     pub(crate) fn supports_ansi(&self) -> bool {
         self.ansi
     }

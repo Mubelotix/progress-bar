@@ -31,7 +31,6 @@ fn draw_bar() {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn redirected_stdout_is_plain() {
     let child = Command::new(std::env::current_exe().unwrap())

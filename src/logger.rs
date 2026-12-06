@@ -63,22 +63,14 @@ impl<L: Log + 'static> From<L> for InnerLogger {
 struct ProgressBarLogger(InnerLogger);
 
 fn clear_progress_line() {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    {
-        let live_bar = matches!(CURRENT_PROGRESS_BAR.lock().as_deref(), Ok(Some(bar)) if bar.supports_ansi());
-        if !live_bar {
-            return;
-        }
-        if crate::output::terminal_supports_ansi(&std::io::stdout()) {
-            print!("\r\x1B[K\r");
-        }
-        if crate::output::terminal_supports_ansi(&std::io::stderr()) {
-            eprint!("\r\x1B[K\r");
-        }
+    let live_bar = matches!(CURRENT_PROGRESS_BAR.lock().as_deref(), Ok(Some(bar)) if bar.supports_ansi());
+    if !live_bar {
+        return;
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    {
+    if crate::output::terminal_supports_ansi(&std::io::stdout()) {
         print!("\r\x1B[K\r");
+    }
+    if crate::output::terminal_supports_ansi(&std::io::stderr()) {
         eprint!("\r\x1B[K\r");
     }
 }
@@ -114,11 +106,7 @@ impl log::Log for ProgressBarLogger {
                 },
                 Ok(None) | Err(_) => match inner {
                     InnerLogger::Main(_) => unreachable!(),
-                    InnerLogger::Fallback(inner) => {
-                        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-                        clear_progress_line();
-                        inner.log(record)
-                    },
+                    InnerLogger::Fallback(inner) => inner.log(record),
                     InnerLogger::None => (),
                 },
             },

@@ -28,6 +28,9 @@ macro_rules! define_progress_bar {
             progress_style: ProgressStyle,
             action_width: usize,
             eta: Option<EtaData>,
+            eta_color: Option<Color>,
+            eta_style: Option<Style>,
+            eta_update_period: Duration,
             colors: bool,
             ansi: bool,
             output: RefCell<W>,
@@ -60,12 +63,37 @@ impl<F: Fn(&mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display for DisplayFn<F
     }
 }
 
-/// Returns the progress at which `column` of a bar `width` columns wide starts to fill.
+/// Returns the number of filled columns of a bar `width` columns wide, and whether the last one is the `>` tip.
 ///
-/// The product is computed in `u128`, because `column * max` can overflow `usize`, especially on 32-bit targets.
-fn column_start(column: usize, max: usize, width: usize) -> u128 {
-    column as u128 * max as u128 / width as u128
+/// Column `i` is filled when `i * max / width < progress`, which is `i < progress * width / max`.
+/// So `ceil(progress * width / max)` columns are filled. The last filled column is the tip, unless
+/// `progress > max`. The products are computed in `u128`, because they can overflow `usize`.
+fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
+    if progress == 0 || width == 0 {
+        return (0, false);
+    }
+    let filled = if max == 0 {
+        width
+    } else {
+        let scaled = progress as u128 * width as u128;
+        scaled.div_ceil(max as u128).min(width as u128) as usize
+    };
+    (filled, progress <= max || filled < width)
 }
+
+/// Writes `count` times the ASCII character that fills `run`.
+fn write_run(out: &mut impl Write, run: &str, mut count: usize) -> fmt::Result {
+    while count > 0 {
+        let chunk = count.min(run.len());
+        // `get` can't fail, because `run` is ASCII. Unlike indexing, it has no panic path.
+        out.write_str(run.get(..chunk).unwrap_or(run))?;
+        count -= chunk;
+    }
+    Ok(())
+}
+
+const FILLED: &str = "================================================================";
+const EMPTY: &str = "                                                                ";
 
 /// Right-aligns `text`, padded or truncated to exactly `width` characters.
 fn write_sized(out: &mut impl Write, text: &str, width: usize) -> fmt::Result {
@@ -196,6 +224,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             progress_style: ProgressStyle::Number,
             action_width: 12,
             eta: None,
+            eta_color: None,
+            eta_style: None,
+            eta_update_period: Duration::from_secs(1),
             colors: default_colors(),
             ansi: output.supports_ansi(),
             output: RefCell::new(output),
@@ -245,7 +276,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             if p < self.progress {
                 eta.reset(p, self.clock.now());
             } else if self.progress < p {
-                eta.update(p, self.clock.now());
+                eta.update(p, self.clock.now(), self.eta_update_period);
             }
         }
         self.progress = p;
@@ -263,10 +294,12 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.set_progress(self.progress + 1);
     }
 
-    /// **Resets progress** and enables ETA (resets its style too).
+    /// **Resets progress** and enables ETA.
+    ///
+    /// The ETA style and update period are kept, even if they were set before.
     pub fn enable_eta(&mut self, smoothing_factor: f64) {
         self.progress = 0;
-        self.eta = Some(EtaData::new(smoothing_factor, self.clock.now()));
+        self.eta = Some(EtaData::new(smoothing_factor as f32, self.clock.now()));
     }
 
     /// Disables ETA
@@ -274,29 +307,23 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.eta = None;
     }
 
-    /// Sets the ETA style
+    /// Sets the ETA style. It applies even if the ETA is enabled later.
     pub fn set_eta_style(&mut self, color: Color, style: Style) {
-        if let Some(eta) = &mut self.eta {
-            eta.color = Some(color);
-            eta.style = Some(style);
-        }
+        self.eta_color = Some(color);
+        self.eta_style = Some(style);
     }
 
     /// Resets ETA style
     pub fn reset_eta_style(&mut self) {
-        if let Some(eta) = &mut self.eta {
-            eta.color = None;
-            eta.style = None;
-        }
+        self.eta_color = None;
+        self.eta_style = None;
     }
 
     /// Sets the update period for ETA calculations.
     /// This controls how frequently the speed is estimated, but ETA number will still be updated on every display.
-    /// Default is 1 second.
+    /// Default is 1 second. It applies even if the ETA is enabled later.
     pub fn set_eta_update_period(&mut self, period: Duration) {
-        if let Some(eta) = &mut self.eta {
-            eta.update_period = period;
-        }
+        self.eta_update_period = period;
     }
 
     /// Enables or disables colors and styles.
@@ -375,36 +402,31 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         }
 
         out.write_str(" [")?;
-        let progress = self.progress as u128;
-        for i in 0..self.width {
-            if column_start(i, self.max, self.width) < progress {
-                if column_start(i + 1, self.max, self.width) >= progress {
-                    out.write_char('>')?;
-                } else {
-                    out.write_char('=')?;
-                }
-            } else {
-                out.write_char(' ')?;
-            }
+        let (filled, tip) = filled_columns(self.progress, self.max, self.width);
+        write_run(out, FILLED, filled - usize::from(tip))?;
+        if tip {
+            out.write_char('>')?;
         }
+        write_run(out, EMPTY, self.width - filled)?;
 
         out.write_str("] ")?;
         match self.progress_style {
             ProgressStyle::Number => write!(out, "{}/{}", self.progress, self.max)?,
             ProgressStyle::Percentage => if self.max != 0 {
-                write!(out, "{}%", (self.progress as f64 / self.max as f64 * 100.0) as usize)?;
+                let percentage = self.progress as u128 * 100 / self.max as u128;
+                write!(out, "{}%", usize::try_from(percentage).unwrap_or(usize::MAX))?;
             }
             ProgressStyle::Empty => (),
         }
 
         if let Some(eta) = &self.eta && let Some(remaining) = eta.remaining(self.progress, self.max) {
-            let styled = self.ansi && self.colors && (eta.color.is_some() || eta.style.is_some());
+            let styled = self.ansi && self.colors && (self.eta_color.is_some() || self.eta_style.is_some());
             out.write_char(' ')?;
             if styled {
-                if let Some(style) = eta.style {
+                if let Some(style) = self.eta_style {
                     write!(out, "{style}")?;
                 }
-                if let Some(color) = eta.color {
+                if let Some(color) = self.eta_color {
                     write!(out, "{color}")?;
                 }
             }
@@ -516,6 +538,51 @@ mod tests {
         assert!(out.contains("          Hi\x1B[0m there\x1B[K\n"));
     }
 
+    /// The closed form gives the same bar as checking each column, as the bar was drawn before.
+    #[test]
+    fn filled_columns_match_each_column() {
+        let column_start = |column: usize, max: usize, width: usize| column as u128 * max as u128 / width as u128;
+        for width in 0..12 {
+            for max in 0..30 {
+                for progress in 0..35 {
+                    let mut expected = String::new();
+                    for i in 0..width {
+                        if column_start(i, max, width) < progress as u128 {
+                            expected.push(if column_start(i + 1, max, width) >= progress as u128 { '>' } else { '=' });
+                        } else {
+                            expected.push(' ');
+                        }
+                    }
+                    let (filled, tip) = filled_columns(progress, max, width);
+                    let mut actual = String::new();
+                    write_run(&mut actual, FILLED, filled - usize::from(tip)).unwrap();
+                    if tip {
+                        actual.push('>');
+                    }
+                    write_run(&mut actual, EMPTY, width - filled).unwrap();
+                    assert_eq!(actual, expected, "progress {progress}, max {max}, width {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_bar() {
+        let mut out = String::new();
+        write_run(&mut out, FILLED, 150).unwrap();
+        assert_eq!(out, "=".repeat(150));
+    }
+
+    #[test]
+    fn percentage_is_exact() {
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), NoClock);
+        pb.set_colors(false);
+        pb.set_progress_style(ProgressStyle::Percentage);
+        // `29.0 / 100.0 * 100.0` is `28.999999999999996` in `f64`
+        pb.set_progress(29);
+        assert!(pb.into_output().ends_with("] 29%\n\x1B[1A"));
+    }
+
     #[test]
     fn large_total() {
         for max in [100_000_000, usize::MAX] {
@@ -527,6 +594,22 @@ mod tests {
             let bar = format!(" [{}>{}] ", "=".repeat(24), " ".repeat(25));
             assert!(out.ends_with(&format!("{bar}\n\x1B[1A")), "{out:?}");
         }
+    }
+
+    #[test]
+    fn eta_settings_survive_enable() {
+        use core::cell::Cell;
+        let time = Cell::new(Duration::ZERO);
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), || time.get());
+        pb.set_eta_style(Color::Red, Style::Bold);
+        pb.set_eta_update_period(Duration::from_secs(5));
+        pb.enable_eta(0.2);
+        time.set(Duration::from_secs(2));
+        pb.set_progress(10); // less than 5 seconds: no speed yet
+        assert!(pb.output.borrow().ends_with("10/100\n\x1B[1A"));
+        time.set(Duration::from_secs(5));
+        pb.set_progress(25); // 5 items/s, 75 remaining
+        assert!(pb.into_output().ends_with("25/100 \x1B[1m\x1B[31m(ETA 15s)\x1B[0m\n\x1B[1A"));
     }
 
     #[test]

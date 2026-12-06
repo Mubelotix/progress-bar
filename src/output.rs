@@ -61,7 +61,6 @@ impl fmt::Write for Stdout {
 
 #[cfg(feature = "std")]
 impl Output for Stdout {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn supports_ansi(&self) -> bool {
         terminal_supports_ansi(&std::io::stdout())
     }
@@ -72,7 +71,10 @@ impl Output for Stdout {
     }
 }
 
-#[cfg(all(feature = "std", any(target_os = "linux", target_os = "macos")))]
+/// Returns whether `stream` is a terminal and `TERM` is not `dumb`.
+///
+/// On targets without terminals, such as `wasm32-unknown-unknown`, `is_terminal` returns `false`.
+#[cfg(all(feature = "std", not(windows)))]
 pub(crate) fn terminal_supports_ansi(stream: &impl std::io::IsTerminal) -> bool {
     stream.is_terminal() && std::env::var_os("TERM").as_deref() != Some(std::ffi::OsStr::new("dumb"))
 }

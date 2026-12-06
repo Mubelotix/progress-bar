@@ -95,6 +95,11 @@ pub fn set_eta_update_period(period: std::time::Duration) {
     with_progress_bar("set ETA update period", |progress_bar| progress_bar.set_eta_update_period(period));
 }
 
+/// See [ProgressBar::set_redraw_period]
+pub fn set_progress_bar_redraw_period(period: std::time::Duration) {
+    with_progress_bar("set progress bar redraw period", |progress_bar| progress_bar.set_redraw_period(period));
+}
+
 pub fn set_progress_style(style: ProgressStyle) {
     with_progress_bar("set progress bar style", |progress_bar| progress_bar.set_progress_style(style));
 }

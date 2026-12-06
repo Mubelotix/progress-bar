@@ -2,7 +2,7 @@ use crate::clock::Clock;
 pub use crate::eta::EtaData;
 use crate::output::Output;
 use crate::style::*;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::fmt::{self, Write};
 use core::time::Duration;
 
@@ -35,6 +35,11 @@ macro_rules! define_progress_bar {
             ansi: bool,
             output: RefCell<W>,
             clock: C,
+            redraw_period: Duration,
+            /// When the bar was last drawn, if a redraw period is set.
+            last_redraw: Cell<Option<Duration>>,
+            /// The hash of the line last drawn, `None` if something else was written after it.
+            last_line: Cell<Option<u64>>,
         }
     };
 }
@@ -82,7 +87,7 @@ fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
 }
 
 /// Writes `count` times the ASCII character that fills `run`.
-fn write_run(out: &mut impl Write, run: &str, mut count: usize) -> fmt::Result {
+fn write_run(out: &mut dyn Write, run: &str, mut count: usize) -> fmt::Result {
     while count > 0 {
         let chunk = count.min(run.len());
         // `get` can't fail, because `run` is ASCII. Unlike indexing, it has no panic path.
@@ -95,8 +100,26 @@ fn write_run(out: &mut impl Write, run: &str, mut count: usize) -> fmt::Result {
 const FILLED: &str = "================================================================";
 const EMPTY: &str = "                                                                ";
 
+/// Computes the 64-bit FNV-1a hash of the text written to it, to detect identical lines without storing them.
+struct LineHash(u64);
+
+impl Default for LineHash {
+    fn default() -> Self {
+        LineHash(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Write for LineHash {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for byte in s.bytes() {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        Ok(())
+    }
+}
+
 /// Right-aligns `text`, padded or truncated to exactly `width` characters.
-fn write_sized(out: &mut impl Write, text: &str, width: usize) -> fmt::Result {
+fn write_sized(out: &mut dyn Write, text: &str, width: usize) -> fmt::Result {
     write!(out, "{text:>width$.width$}")
 }
 
@@ -231,6 +254,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             ansi: output.supports_ansi(),
             output: RefCell::new(output),
             clock,
+            redraw_period: Duration::ZERO,
+            last_redraw: Cell::new(None),
+            last_line: Cell::new(None),
         }
     }
 
@@ -270,7 +296,10 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.set_progress(p)
     }
 
-    /// Set the progres
+    /// Set the progress.
+    ///
+    /// The bar is drawn only if its line changed, at most once per [redraw period](ProgressBar::set_redraw_period).
+    /// If something else wrote over the bar, call [`display`](ProgressBar::display) to draw it again.
     pub fn set_progress(&mut self, p: usize) {
         if let Some(eta) = &mut self.eta {
             if p < self.progress {
@@ -280,7 +309,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             }
         }
         self.progress = p;
-        self.display();
+        self.redraw();
     }
 
     /// Set the maximum progress
@@ -326,6 +355,18 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.eta_update_period = period;
     }
 
+    /// Draws the bar at most once per `period` when the progress changes (default: zero, no limit).
+    ///
+    /// A long loop of fast updates then spends less time drawing the bar, for example on a slow UART.
+    /// The bar shows the latest progress after the next update that follows the period, or when
+    /// [`finalize`](ProgressBar::finalize) is called. The other setters, [`print_info`](ProgressBar::print_info)
+    /// and [`display`](ProgressBar::display) always draw the bar.
+    ///
+    /// This needs a clock that advances: with [`NoClock`](crate::NoClock), progress updates don't draw the bar.
+    pub fn set_redraw_period(&mut self, period: Duration) {
+        self.redraw_period = period;
+    }
+
     /// Enables or disables colors and styles.
     ///
     /// By default, they are enabled unless the [`NO_COLOR`](https://no-color.org/) environment variable is set
@@ -365,6 +406,8 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             writeln!(f, "{} {text}{clear}", self.sgr(RESET))
         });
         let _ = write!(self.output.borrow_mut(), "{line}");
+        // the info line replaced the bar
+        self.last_line.set(None);
     }
 
     /// Log something, without display update
@@ -385,14 +428,51 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 
     /// Redraw the bar on ANSI-capable output and flush any pending output.
     pub fn display(&self) {
-        let out = &mut *self.output.borrow_mut();
         if self.ansi {
-            let _ = write!(out, "{}", DisplayFn(|f| self.render(f)));
+            self.draw(self.line_hash());
+        } else {
+            self.output.borrow_mut().flush();
         }
-        out.flush();
     }
 
-    fn render(&self, out: &mut impl Write) -> fmt::Result {
+    /// Draws the bar after a progress update, unless the line is the same as the one already drawn,
+    /// or the redraw period has not elapsed.
+    fn redraw(&self) {
+        if !self.ansi {
+            return;
+        }
+        if !self.redraw_period.is_zero()
+            && let Some(last_redraw) = self.last_redraw.get()
+            && self.clock.now().saturating_sub(last_redraw) < self.redraw_period
+        {
+            return;
+        }
+        let hash = self.line_hash();
+        if self.last_line.get() != Some(hash) {
+            self.draw(hash);
+        }
+    }
+
+    /// Draws the bar, whose line has the hash `hash`.
+    fn draw(&self, hash: u64) {
+        let out = &mut *self.output.borrow_mut();
+        let drawn = write!(out, "{}", DisplayFn(|f| self.render(f))).is_ok();
+        out.flush();
+        // after a failed write, the next update draws the bar again
+        self.last_line.set(drawn.then_some(hash));
+        if !self.redraw_period.is_zero() {
+            self.last_redraw.set(Some(self.clock.now()));
+        }
+    }
+
+    fn line_hash(&self) -> u64 {
+        let mut hash = LineHash::default();
+        let _ = self.render(&mut hash);
+        hash.0
+    }
+
+    /// Writes the bar line. It takes a `dyn Write`, so it is compiled once for the output and the hash.
+    fn render(&self, out: &mut dyn Write) -> fmt::Result {
         write!(out, "{}{}", self.sgr(self.action_style), self.sgr(self.action_color))?;
         if let Some(action) = &self.action {
             write_sized(out, action.as_ref(), self.action_width)?;
@@ -444,9 +524,17 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     pub fn finalize(&mut self) {
         if !self.ansi {
             let _ = write!(self.output.borrow_mut(), "{}", DisplayFn(|f| self.render(f)));
+        } else if let Some(last_line) = self.last_line.get() {
+            // the redraw period can have skipped the last updates
+            let hash = self.line_hash();
+            if hash != last_line {
+                self.draw(hash);
+            }
         }
         self.progress = 0;
         self.eta = None;
+        self.last_line.set(None);
+        self.last_redraw.set(None);
         let out = self.output.get_mut();
         if self.ansi {
             let _ = out.write_char('\n');
@@ -610,6 +698,52 @@ mod tests {
         time.set(Duration::from_secs(5));
         pb.set_progress(25); // 5 items/s, 75 remaining
         assert!(pb.into_output().ends_with("25/100 \x1B[1m\x1B[31m(ETA 15s)\x1B[0m\n\x1B[1A"));
+    }
+
+    #[test]
+    fn identical_lines_are_drawn_once() {
+        let mut pb = ProgressBar::<_, _, &str>::with_output(1000, String::new(), NoClock);
+        pb.set_progress_style(ProgressStyle::Percentage);
+        let before = pb.output.borrow().matches('%').count();
+        for _ in 0..1000 {
+            pb.inc();
+        }
+        // the line changes 100 times with the percentage and 50 times with the fill, at other progress values
+        assert_eq!(pb.output.borrow().matches('%').count() - before, 150);
+
+        // an info line replaces the bar, so the same line is drawn again after it
+        pb.print_final_info("Done", "first batch", Color::Green, Style::Bold);
+        pb.set_progress(1000);
+        assert!(pb.into_output().ends_with("Done\x1B[0m first batch\x1B[K\n\x1B[0m\x1B[30m\x1B[0m\x1B[K [=================================================>] 100%\n\x1B[1A"));
+    }
+
+    #[test]
+    fn redraw_period() {
+        let time = Cell::new(Duration::ZERO);
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), || time.get());
+        pb.set_colors(false);
+        pb.set_redraw_period(Duration::from_millis(50));
+        pb.inc();
+        time.set(Duration::from_millis(10));
+        pb.inc();
+        assert!(pb.output.borrow().ends_with("1/100\n\x1B[1A"));
+        time.set(Duration::from_millis(60));
+        pb.inc();
+        assert!(pb.output.borrow().ends_with("3/100\n\x1B[1A"));
+        assert!(!pb.output.borrow().contains("2/100"));
+
+        // `display` always draws
+        time.set(Duration::from_millis(70));
+        pb.set_progress(4);
+        pb.display();
+        assert!(pb.output.borrow().ends_with("4/100\n\x1B[1A"));
+
+        // `finalize` draws the progress that the period skipped
+        time.set(Duration::from_millis(80));
+        pb.set_progress(100);
+        assert!(pb.output.borrow().ends_with("4/100\n\x1B[1A"));
+        pb.finalize();
+        assert!(pb.into_output().ends_with("100/100\n\x1B[1A\n"));
     }
 
     #[test]

@@ -28,6 +28,9 @@ macro_rules! define_progress_bar {
             progress_style: ProgressStyle,
             action_width: usize,
             eta: Option<EtaData>,
+            eta_color: Option<Color>,
+            eta_style: Option<Style>,
+            eta_update_period: Duration,
             colors: bool,
             ansi: bool,
             output: RefCell<W>,
@@ -221,6 +224,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             progress_style: ProgressStyle::Number,
             action_width: 12,
             eta: None,
+            eta_color: None,
+            eta_style: None,
+            eta_update_period: Duration::from_secs(1),
             colors: default_colors(),
             ansi: output.supports_ansi(),
             output: RefCell::new(output),
@@ -270,7 +276,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
             if p < self.progress {
                 eta.reset(p, self.clock.now());
             } else if self.progress < p {
-                eta.update(p, self.clock.now());
+                eta.update(p, self.clock.now(), self.eta_update_period);
             }
         }
         self.progress = p;
@@ -288,7 +294,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.set_progress(self.progress + 1);
     }
 
-    /// **Resets progress** and enables ETA (resets its style too).
+    /// **Resets progress** and enables ETA.
+    ///
+    /// The ETA style and update period are kept, even if they were set before.
     pub fn enable_eta(&mut self, smoothing_factor: f64) {
         self.progress = 0;
         self.eta = Some(EtaData::new(smoothing_factor as f32, self.clock.now()));
@@ -299,29 +307,23 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.eta = None;
     }
 
-    /// Sets the ETA style
+    /// Sets the ETA style. It applies even if the ETA is enabled later.
     pub fn set_eta_style(&mut self, color: Color, style: Style) {
-        if let Some(eta) = &mut self.eta {
-            eta.color = Some(color);
-            eta.style = Some(style);
-        }
+        self.eta_color = Some(color);
+        self.eta_style = Some(style);
     }
 
     /// Resets ETA style
     pub fn reset_eta_style(&mut self) {
-        if let Some(eta) = &mut self.eta {
-            eta.color = None;
-            eta.style = None;
-        }
+        self.eta_color = None;
+        self.eta_style = None;
     }
 
     /// Sets the update period for ETA calculations.
     /// This controls how frequently the speed is estimated, but ETA number will still be updated on every display.
-    /// Default is 1 second.
+    /// Default is 1 second. It applies even if the ETA is enabled later.
     pub fn set_eta_update_period(&mut self, period: Duration) {
-        if let Some(eta) = &mut self.eta {
-            eta.update_period = period;
-        }
+        self.eta_update_period = period;
     }
 
     /// Enables or disables colors and styles.
@@ -418,13 +420,13 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         }
 
         if let Some(eta) = &self.eta && let Some(remaining) = eta.remaining(self.progress, self.max) {
-            let styled = self.ansi && self.colors && (eta.color.is_some() || eta.style.is_some());
+            let styled = self.ansi && self.colors && (self.eta_color.is_some() || self.eta_style.is_some());
             out.write_char(' ')?;
             if styled {
-                if let Some(style) = eta.style {
+                if let Some(style) = self.eta_style {
                     write!(out, "{style}")?;
                 }
-                if let Some(color) = eta.color {
+                if let Some(color) = self.eta_color {
                     write!(out, "{color}")?;
                 }
             }
@@ -592,6 +594,22 @@ mod tests {
             let bar = format!(" [{}>{}] ", "=".repeat(24), " ".repeat(25));
             assert!(out.ends_with(&format!("{bar}\n\x1B[1A")), "{out:?}");
         }
+    }
+
+    #[test]
+    fn eta_settings_survive_enable() {
+        use core::cell::Cell;
+        let time = Cell::new(Duration::ZERO);
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), || time.get());
+        pb.set_eta_style(Color::Red, Style::Bold);
+        pb.set_eta_update_period(Duration::from_secs(5));
+        pb.enable_eta(0.2);
+        time.set(Duration::from_secs(2));
+        pb.set_progress(10); // less than 5 seconds: no speed yet
+        assert!(pb.output.borrow().ends_with("10/100\n\x1B[1A"));
+        time.set(Duration::from_secs(5));
+        pb.set_progress(25); // 5 items/s, 75 remaining
+        assert!(pb.into_output().ends_with("25/100 \x1B[1m\x1B[31m(ETA 15s)\x1B[0m\n\x1B[1A"));
     }
 
     #[test]

@@ -1,13 +1,12 @@
 //! Estimation of the remaining time (ETA).
 
-use crate::style::{Color, Style};
 use core::fmt;
 use core::time::Duration;
 
 /// The state of the ETA estimation of a [`ProgressBar`](crate::pb::ProgressBar).
 ///
 /// The speed is an exponential moving average of the progress over time, updated at most once per
-/// `update_period`.
+/// update period.
 ///
 /// It is computed in `f32`: many microcontrollers have a single-precision FPU, or no FPU at all,
 /// and `f32` is precise enough for an estimate.
@@ -17,9 +16,6 @@ pub struct EtaData {
     last_time: Duration,
     /// Items per second, `None` until it has been measured once.
     speed: Option<f32>,
-    pub(crate) color: Option<Color>,
-    pub(crate) style: Option<Style>,
-    pub(crate) update_period: Duration,
 }
 
 impl EtaData {
@@ -29,9 +25,6 @@ impl EtaData {
             last_progress: 0,
             last_time: now,
             speed: None,
-            color: None,
-            style: None,
-            update_period: Duration::from_secs(1),
         }
     }
 
@@ -43,12 +36,14 @@ impl EtaData {
     }
 
     /// Records that the progress increased to `progress` at time `now`.
-    pub(crate) fn update(&mut self, progress: usize, now: Duration) {
+    ///
+    /// The speed is updated only if at least `update_period` elapsed since its last update.
+    pub(crate) fn update(&mut self, progress: usize, now: Duration, update_period: Duration) {
         let delta_time = now.saturating_sub(self.last_time);
 
         // Only update EMA if a meaningful time window has elapsed
         // (and some time elapsed at all, a coarse clock could otherwise give an infinite speed)
-        if delta_time >= self.update_period && !delta_time.is_zero() {
+        if delta_time >= update_period && !delta_time.is_zero() {
             let delta_progress = (progress - self.last_progress) as f32;
             let instant_speed = delta_progress / delta_time.as_secs_f32();
             self.speed = Some(match self.speed {
@@ -63,7 +58,7 @@ impl EtaData {
     /// The estimated remaining time, if it is known and the progress isn't complete.
     pub(crate) fn remaining(&self, progress: usize, max: usize) -> Option<Remaining> {
         let speed = self.speed.filter(|&speed| speed > 0.0)?;
-        if max == 0 || progress == max {
+        if progress >= max {
             return None;
         }
         let remaining_progress = max.saturating_sub(progress) as f32;
@@ -111,6 +106,8 @@ mod tests {
     use super::*;
     use std::string::ToString;
 
+    const PERIOD: Duration = Duration::from_secs(1);
+
     #[test]
     fn ceil() {
         assert_eq!(ceil_usize(0.0), 0);
@@ -135,14 +132,16 @@ mod tests {
         let mut eta = EtaData::new(0.2, Duration::ZERO);
         assert!(eta.remaining(0, 100).is_none());
 
-        eta.update(10, Duration::from_secs(2)); // 5 items/s
+        eta.update(10, Duration::from_secs(2), PERIOD); // 5 items/s
         assert_eq!(eta.remaining(10, 100).unwrap().to_string(), "18s");
 
         // no time elapsed: the speed isn't updated
-        eta.update(20, Duration::from_secs(2));
+        eta.update(20, Duration::from_secs(2), PERIOD);
         assert_eq!(eta.remaining(20, 100).unwrap().to_string(), "16s");
 
         assert!(eta.remaining(100, 100).is_none());
+        // the progress can go past `max`
+        assert!(eta.remaining(120, 100).is_none());
         eta.reset(0, Duration::from_secs(3));
         assert!(eta.remaining(0, 100).is_none());
     }
@@ -150,8 +149,8 @@ mod tests {
     #[test]
     fn smoothing() {
         let mut eta = EtaData::new(0.5, Duration::ZERO);
-        eta.update(10, Duration::from_secs(1)); // 10 items/s
-        eta.update(40, Duration::from_secs(2)); // 30 items/s, average 20 items/s
+        eta.update(10, Duration::from_secs(1), PERIOD); // 10 items/s
+        eta.update(40, Duration::from_secs(2), PERIOD); // 30 items/s, average 20 items/s
         assert_eq!(eta.remaining(40, 240).unwrap().to_string(), "10s");
     }
 
@@ -160,12 +159,12 @@ mod tests {
     fn extreme_speeds() {
         // one item per 20 hours, 60 hours remaining
         let mut eta = EtaData::new(0.2, Duration::ZERO);
-        eta.update(1, Duration::from_secs(20 * 3600));
+        eta.update(1, Duration::from_secs(20 * 3600), PERIOD);
         assert_eq!(eta.remaining(1, 4).unwrap().to_string(), "3 days");
 
         // one billion items per second
         let mut eta = EtaData::new(0.2, Duration::ZERO);
-        eta.update(1_000_000_000, Duration::from_secs(1));
+        eta.update(1_000_000_000, Duration::from_secs(1), PERIOD);
         assert_eq!(eta.remaining(1_000_000_000, 3_000_000_000).unwrap().to_string(), "2000ms");
     }
 }

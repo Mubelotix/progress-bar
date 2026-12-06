@@ -60,12 +60,37 @@ impl<F: Fn(&mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display for DisplayFn<F
     }
 }
 
-/// Returns the progress at which `column` of a bar `width` columns wide starts to fill.
+/// Returns the number of filled columns of a bar `width` columns wide, and whether the last one is the `>` tip.
 ///
-/// The product is computed in `u128`, because `column * max` can overflow `usize`, especially on 32-bit targets.
-fn column_start(column: usize, max: usize, width: usize) -> u128 {
-    column as u128 * max as u128 / width as u128
+/// Column `i` is filled when `i * max / width < progress`, which is `i < progress * width / max`.
+/// So `ceil(progress * width / max)` columns are filled. The last filled column is the tip, unless
+/// `progress > max`. The products are computed in `u128`, because they can overflow `usize`.
+fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
+    if progress == 0 || width == 0 {
+        return (0, false);
+    }
+    let filled = if max == 0 {
+        width
+    } else {
+        let scaled = progress as u128 * width as u128;
+        scaled.div_ceil(max as u128).min(width as u128) as usize
+    };
+    (filled, progress <= max || filled < width)
 }
+
+/// Writes `count` times the ASCII character that fills `run`.
+fn write_run(out: &mut impl Write, run: &str, mut count: usize) -> fmt::Result {
+    while count > 0 {
+        let chunk = count.min(run.len());
+        // `get` can't fail, because `run` is ASCII. Unlike indexing, it has no panic path.
+        out.write_str(run.get(..chunk).unwrap_or(run))?;
+        count -= chunk;
+    }
+    Ok(())
+}
+
+const FILLED: &str = "================================================================";
+const EMPTY: &str = "                                                                ";
 
 /// Right-aligns `text`, padded or truncated to exactly `width` characters.
 fn write_sized(out: &mut impl Write, text: &str, width: usize) -> fmt::Result {
@@ -266,7 +291,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// **Resets progress** and enables ETA (resets its style too).
     pub fn enable_eta(&mut self, smoothing_factor: f64) {
         self.progress = 0;
-        self.eta = Some(EtaData::new(smoothing_factor, self.clock.now()));
+        self.eta = Some(EtaData::new(smoothing_factor as f32, self.clock.now()));
     }
 
     /// Disables ETA
@@ -375,24 +400,19 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         }
 
         out.write_str(" [")?;
-        let progress = self.progress as u128;
-        for i in 0..self.width {
-            if column_start(i, self.max, self.width) < progress {
-                if column_start(i + 1, self.max, self.width) >= progress {
-                    out.write_char('>')?;
-                } else {
-                    out.write_char('=')?;
-                }
-            } else {
-                out.write_char(' ')?;
-            }
+        let (filled, tip) = filled_columns(self.progress, self.max, self.width);
+        write_run(out, FILLED, filled - usize::from(tip))?;
+        if tip {
+            out.write_char('>')?;
         }
+        write_run(out, EMPTY, self.width - filled)?;
 
         out.write_str("] ")?;
         match self.progress_style {
             ProgressStyle::Number => write!(out, "{}/{}", self.progress, self.max)?,
             ProgressStyle::Percentage => if self.max != 0 {
-                write!(out, "{}%", (self.progress as f64 / self.max as f64 * 100.0) as usize)?;
+                let percentage = self.progress as u128 * 100 / self.max as u128;
+                write!(out, "{}%", usize::try_from(percentage).unwrap_or(usize::MAX))?;
             }
             ProgressStyle::Empty => (),
         }
@@ -514,6 +534,51 @@ mod tests {
         let out = pb.into_output();
         assert!(out.contains("A very long \x1B[0m\x1B[K [>   ] 1/4"));
         assert!(out.contains("          Hi\x1B[0m there\x1B[K\n"));
+    }
+
+    /// The closed form gives the same bar as checking each column, as the bar was drawn before.
+    #[test]
+    fn filled_columns_match_each_column() {
+        let column_start = |column: usize, max: usize, width: usize| column as u128 * max as u128 / width as u128;
+        for width in 0..12 {
+            for max in 0..30 {
+                for progress in 0..35 {
+                    let mut expected = String::new();
+                    for i in 0..width {
+                        if column_start(i, max, width) < progress as u128 {
+                            expected.push(if column_start(i + 1, max, width) >= progress as u128 { '>' } else { '=' });
+                        } else {
+                            expected.push(' ');
+                        }
+                    }
+                    let (filled, tip) = filled_columns(progress, max, width);
+                    let mut actual = String::new();
+                    write_run(&mut actual, FILLED, filled - usize::from(tip)).unwrap();
+                    if tip {
+                        actual.push('>');
+                    }
+                    write_run(&mut actual, EMPTY, width - filled).unwrap();
+                    assert_eq!(actual, expected, "progress {progress}, max {max}, width {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_bar() {
+        let mut out = String::new();
+        write_run(&mut out, FILLED, 150).unwrap();
+        assert_eq!(out, "=".repeat(150));
+    }
+
+    #[test]
+    fn percentage_is_exact() {
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), NoClock);
+        pb.set_colors(false);
+        pb.set_progress_style(ProgressStyle::Percentage);
+        // `29.0 / 100.0 * 100.0` is `28.999999999999996` in `f64`
+        pb.set_progress(29);
+        assert!(pb.into_output().ends_with("] 29%\n\x1B[1A"));
     }
 
     #[test]

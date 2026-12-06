@@ -291,7 +291,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// **Resets progress** and enables ETA (resets its style too).
     pub fn enable_eta(&mut self, smoothing_factor: f64) {
         self.progress = 0;
-        self.eta = Some(EtaData::new(smoothing_factor, self.clock.now()));
+        self.eta = Some(EtaData::new(smoothing_factor as f32, self.clock.now()));
     }
 
     /// Disables ETA
@@ -411,7 +411,8 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         match self.progress_style {
             ProgressStyle::Number => write!(out, "{}/{}", self.progress, self.max)?,
             ProgressStyle::Percentage => if self.max != 0 {
-                write!(out, "{}%", (self.progress as f64 / self.max as f64 * 100.0) as usize)?;
+                let percentage = self.progress as u128 * 100 / self.max as u128;
+                write!(out, "{}%", usize::try_from(percentage).unwrap_or(usize::MAX))?;
             }
             ProgressStyle::Empty => (),
         }
@@ -568,6 +569,16 @@ mod tests {
         let mut out = String::new();
         write_run(&mut out, FILLED, 150).unwrap();
         assert_eq!(out, "=".repeat(150));
+    }
+
+    #[test]
+    fn percentage_is_exact() {
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), NoClock);
+        pb.set_colors(false);
+        pb.set_progress_style(ProgressStyle::Percentage);
+        // `29.0 / 100.0 * 100.0` is `28.999999999999996` in `f64`
+        pb.set_progress(29);
+        assert!(pb.into_output().ends_with("] 29%\n\x1B[1A"));
     }
 
     #[test]

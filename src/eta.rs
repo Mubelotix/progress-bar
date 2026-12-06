@@ -1,5 +1,6 @@
 //! Estimation of the remaining time (ETA).
 
+use crate::text::write_decimal;
 use core::fmt;
 use core::time::Duration;
 
@@ -69,24 +70,28 @@ impl EtaData {
 /// A remaining time in seconds, displayed in a human-readable unit (`3000ms`, `18s`, `5 minutes`...).
 pub(crate) struct Remaining(f32);
 
+impl Remaining {
+    /// Writes the remaining time: in milliseconds up to 3 seconds, then rounded up to seconds up to
+    /// 110 seconds, to minutes up to 110 minutes, to hours up to 46 hours, and to days after.
+    pub(crate) fn write(&self, out: &mut dyn fmt::Write) -> fmt::Result {
+        let seconds = self.0;
+        let milliseconds = (seconds * 1000.0) as usize;
+        let (value, unit) = match milliseconds {
+            0..=3_000 => (milliseconds, "ms"),
+            3_001..=110_000 => (ceil_usize(seconds), "s"),
+            110_001..=6_600_000 => (ceil_usize(seconds / 60.0), " minutes"),
+            6_600_001..=165_600_000 => (ceil_usize(seconds / 3600.0), " hours"),
+            _ => (ceil_usize(seconds / 86400.0), " days"),
+        };
+        write_decimal(out, value)?;
+        out.write_str(unit)
+    }
+}
+
+#[cfg(test)]
 impl fmt::Display for Remaining {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const SECS_110: usize = 110 * 1000;
-        const MINS_110: usize = 110 * 60 * 1000;
-        const HOURS_46: usize = 46 * 60 * 60 * 1000;
-
-        let remaining_time = self.0;
-        let remaining_ms = (remaining_time * 1000.0) as usize;
-
-        #[allow(overlapping_range_endpoints)]
-        #[allow(clippy::match_overlapping_arm)]
-        match remaining_ms {
-            0..=3_000 => write!(f, "{}ms", remaining_ms),
-            3_001..=SECS_110 => write!(f, "{}s", ceil_usize(remaining_time)),
-            SECS_110..=MINS_110 => write!(f, "{} minutes", ceil_usize(remaining_time / 60.)),
-            MINS_110..=HOURS_46 => write!(f, "{} hours", ceil_usize(remaining_time / 3600.)),
-            _ => write!(f, "{} days", ceil_usize(remaining_time / 86400.)),
-        }
+        self.write(f)
     }
 }
 

@@ -5,11 +5,12 @@
 A simple and elegant crate for displaying progress bars in the terminal.
 It can estimate and display the remaining time, and includes logging utilities that integrate cleanly with your progress bar output.
 
-Supports Linux, macOS, Windows, and [`no_std` targets](#no_std--embedded-usage).
+Works across desktop, server, and [embedded environments](#no_std--embedded-usage).
 
 ## Features
 
 - Display a clean terminal progress bar
+- Automatically detect terminals and adapt to redirected output
 - Show the current action to the left of the progress bar
 - Output log messages above the progress bar
 - Estimate and display remaining time

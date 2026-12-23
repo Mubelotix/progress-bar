@@ -75,7 +75,7 @@ fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
         let scaled = progress as u128 * width as u128;
         scaled.div_ceil(max as u128).min(width as u128) as usize
     };
-    (filled, progress <= max || filled < width)
+    (filled, progress <= max)
 }
 
 /// Writes `count` times the ASCII character that fills `run`.

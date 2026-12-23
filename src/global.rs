@@ -33,7 +33,7 @@ pub fn init_progress_bar(max: usize) {
 /// 
 /// Smoothing factor: A value between `0.1` and `0.3` works well.
 /// Higher value makes the estimate react faster to recent changes; lower makes it less jumpy.
-pub fn init_progress_bar_with_eta(smoothing_factor: f64, max: usize) {
+pub fn init_progress_bar_with_eta(smoothing_factor: f32, max: usize) {
     let progress_bar = ProgressBar::new_with_eta(smoothing_factor, max);
     set_progress_bar(progress_bar);
 }
@@ -72,7 +72,7 @@ pub fn set_progress_bar_max(max: usize) {
 }
 
 /// Warning: This resets progress to 0
-pub fn enable_eta(smoothing_factor: f64) {
+pub fn enable_eta(smoothing_factor: f32) {
     with_progress_bar("enable ETA", |progress_bar| progress_bar.enable_eta(smoothing_factor));
 }
 

@@ -57,7 +57,7 @@ impl EtaData {
     pub(crate) fn remaining(&self, progress: usize, max: usize) -> Option<Remaining> {
         if self.speed > 0.0 && progress < max {
             let remaining_progress = (max - progress) as f32;
-            Some(Remaining(remaining_progress / self.speed))
+            Some(Remaining::from_secs(remaining_progress / self.speed))
         } else {
             None
         }
@@ -65,25 +65,43 @@ impl EtaData {
 }
 
 /// A remaining time in seconds, displayed in a human-readable unit (`3000ms`, `18s`, `5 minutes`...).
-pub(crate) struct Remaining(f32);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Remaining {
+    Millis(usize),
+    Seconds(usize),
+    Minutes(usize),
+    Hours(usize),
+    Days(usize),
+}
 
-impl fmt::Display for Remaining {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Remaining {
+    fn from_secs(remaining_time: f32) -> Self {
         const SECS_110: usize = 110 * 1000;
         const MINS_110: usize = 110 * 60 * 1000;
         const HOURS_46: usize = 46 * 60 * 60 * 1000;
 
-        let remaining_time = self.0;
         let remaining_ms = (remaining_time * 1000.0) as usize;
 
         #[allow(overlapping_range_endpoints)]
         #[allow(clippy::match_overlapping_arm)]
         match remaining_ms {
-            0..=3_000 => write!(f, "{}ms", remaining_ms),
-            3_001..=SECS_110 => write!(f, "{}s", ceil_usize(remaining_time)),
-            SECS_110..=MINS_110 => write!(f, "{} minutes", ceil_usize(remaining_time / 60.)),
-            MINS_110..=HOURS_46 => write!(f, "{} hours", ceil_usize(remaining_time / 3600.)),
-            _ => write!(f, "{} days", ceil_usize(remaining_time / 86400.)),
+            0..=3_000 => Self::Millis(remaining_ms),
+            3_001..=SECS_110 => Self::Seconds(ceil_usize(remaining_time)),
+            SECS_110..=MINS_110 => Self::Minutes(ceil_usize(remaining_time / 60.)),
+            MINS_110..=HOURS_46 => Self::Hours(ceil_usize(remaining_time / 3600.)),
+            _ => Self::Days(ceil_usize(remaining_time / 86400.)),
+        }
+    }
+}
+
+impl fmt::Display for Remaining {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Millis(n) => write!(f, "{n}ms"),
+            Self::Seconds(n) => write!(f, "{n}s"),
+            Self::Minutes(n) => write!(f, "{n} minutes"),
+            Self::Hours(n) => write!(f, "{n} hours"),
+            Self::Days(n) => write!(f, "{n} days"),
         }
     }
 }
@@ -116,7 +134,7 @@ mod tests {
 
     #[test]
     fn units() {
-        let remaining = |secs: f32| Remaining(secs).to_string();
+        let remaining = |secs: f32| Remaining::from_secs(secs).to_string();
         assert_eq!(remaining(0.5), "500ms");
         assert_eq!(remaining(3.0), "3000ms");
         assert_eq!(remaining(10.2), "11s");

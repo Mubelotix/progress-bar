@@ -141,7 +141,7 @@ impl ProgressBar {
     /// 
     /// Smoothing factor: A value between `0.1` and `0.3` works well.
     /// Higher value makes the estimate react faster to recent changes; lower makes it less jumpy.
-    pub fn new_with_eta(smoothing_factor: f64, max: usize) -> Self {
+    pub fn new_with_eta(smoothing_factor: f32, max: usize) -> Self {
         let mut progress_bar = ProgressBar::new(max);
         progress_bar.enable_eta(smoothing_factor);
         progress_bar
@@ -289,9 +289,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     }
 
     /// **Resets progress** and enables ETA (resets its style too).
-    pub fn enable_eta(&mut self, smoothing_factor: f64) {
+    pub fn enable_eta(&mut self, smoothing_factor: f32) {
         self.progress = 0;
-        self.eta = Some(EtaData::new(smoothing_factor as f32, self.clock.now()));
+        self.eta = Some(EtaData::new(smoothing_factor, self.clock.now()));
     }
 
     /// Disables ETA

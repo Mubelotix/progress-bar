@@ -8,9 +8,6 @@ use core::time::Duration;
 ///
 /// The speed is an exponential moving average of the progress over time, updated at most once per
 /// `update_period`.
-///
-/// It is computed in `f32`: many microcontrollers have a single-precision FPU, or no FPU at all,
-/// and `f32` is precise enough for an estimate.
 pub struct EtaData {
     smoothing_factor: f32,
     last_progress: usize,

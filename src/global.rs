@@ -3,10 +3,7 @@ use crate::{pb::ProgressBar, style::{Color, Style}, ProgressStyle};
 
 pub static CURRENT_PROGRESS_BAR: LazyLock<Mutex<Option<ProgressBar>>> = LazyLock::new(|| Mutex::new(None));
 
-/// Locks the global progress bar.
-///
-/// A panic while the lock is held (for example a write to a closed stdout) poisons the mutex.
-/// The progress bar stays usable, so the poison is ignored instead of making every later call panic.
+/// Locks the global progress bar even if a previous panic poisoned the mutex.
 fn current() -> MutexGuard<'static, Option<ProgressBar>> {
     CURRENT_PROGRESS_BAR.lock().unwrap_or_else(PoisonError::into_inner)
 }

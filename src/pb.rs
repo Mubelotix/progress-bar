@@ -78,7 +78,7 @@ fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
         let scaled = progress as u128 * width as u128;
         scaled.div_ceil(max as u128).min(width as u128) as usize
     };
-    (filled, progress <= max || filled < width)
+    (filled, progress <= max)
 }
 
 /// Writes `count` times the ASCII character that fills `run`.
@@ -144,7 +144,7 @@ impl ProgressBar {
     /// 
     /// Smoothing factor: A value between `0.1` and `0.3` works well.
     /// Higher value makes the estimate react faster to recent changes; lower makes it less jumpy.
-    pub fn new_with_eta(smoothing_factor: f64, max: usize) -> Self {
+    pub fn new_with_eta(smoothing_factor: f32, max: usize) -> Self {
         let mut progress_bar = ProgressBar::new(max);
         progress_bar.enable_eta(smoothing_factor);
         progress_bar
@@ -297,9 +297,9 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
     /// **Resets progress** and enables ETA.
     ///
     /// The ETA style and update period are kept, even if they were set before.
-    pub fn enable_eta(&mut self, smoothing_factor: f64) {
+    pub fn enable_eta(&mut self, smoothing_factor: f32) {
         self.progress = 0;
-        self.eta = Some(EtaData::new(smoothing_factor as f32, self.clock.now()));
+        self.eta = Some(EtaData::new(smoothing_factor, self.clock.now()));
     }
 
     /// Disables ETA
@@ -341,7 +341,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         Sgr(code, self.ansi && self.colors)
     }
 
-    #[cfg(all(feature = "logger", any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(feature = "logger")]
     pub(crate) fn supports_ansi(&self) -> bool {
         self.ansi
     }
@@ -601,6 +601,7 @@ mod tests {
         use core::cell::Cell;
         let time = Cell::new(Duration::ZERO);
         let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), || time.get());
+        pb.set_colors(true);
         pb.set_eta_style(Color::Red, Style::Bold);
         pb.set_eta_update_period(Duration::from_secs(5));
         pb.enable_eta(0.2);

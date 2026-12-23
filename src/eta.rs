@@ -7,15 +7,12 @@ use core::time::Duration;
 ///
 /// The speed is an exponential moving average of the progress over time, updated at most once per
 /// update period.
-///
-/// It is computed in `f32`: many microcontrollers have a single-precision FPU, or no FPU at all,
-/// and `f32` is precise enough for an estimate.
 pub struct EtaData {
     smoothing_factor: f32,
     last_progress: usize,
     last_time: Duration,
-    /// Items per second, `None` until it has been measured once.
-    speed: Option<f32>,
+    /// Items per second, or zero until the first measurement.
+    speed: f32,
 }
 
 impl EtaData {
@@ -24,7 +21,7 @@ impl EtaData {
             smoothing_factor,
             last_progress: 0,
             last_time: now,
-            speed: None,
+            speed: 0.0,
         }
     }
 
@@ -32,7 +29,7 @@ impl EtaData {
     pub(crate) fn reset(&mut self, progress: usize, now: Duration) {
         self.last_progress = progress;
         self.last_time = now;
-        self.speed = None;
+        self.speed = 0.0;
     }
 
     /// Records that the progress increased to `progress` at time `now`.
@@ -46,10 +43,11 @@ impl EtaData {
         if delta_time >= update_period && !delta_time.is_zero() {
             let delta_progress = (progress - self.last_progress) as f32;
             let instant_speed = delta_progress / delta_time.as_secs_f32();
-            self.speed = Some(match self.speed {
-                None => instant_speed,
-                Some(speed) => self.smoothing_factor * instant_speed + (1.0 - self.smoothing_factor) * speed,
-            });
+            self.speed = if self.speed == 0.0 {
+                instant_speed
+            } else {
+                self.smoothing_factor * instant_speed + (1.0 - self.smoothing_factor) * self.speed
+            };
             self.last_progress = progress;
             self.last_time = now;
         }
@@ -57,12 +55,12 @@ impl EtaData {
 
     /// The estimated remaining time, if it is known and the progress isn't complete.
     pub(crate) fn remaining(&self, progress: usize, max: usize) -> Option<Remaining> {
-        let speed = self.speed.filter(|&speed| speed > 0.0)?;
-        if progress >= max {
-            return None;
+        if self.speed > 0.0 && progress < max {
+            let remaining_progress = (max - progress) as f32;
+            Some(Remaining(remaining_progress / self.speed))
+        } else {
+            None
         }
-        let remaining_progress = max.saturating_sub(progress) as f32;
-        Some(Remaining(remaining_progress / speed))
     }
 }
 
@@ -144,6 +142,8 @@ mod tests {
         assert!(eta.remaining(120, 100).is_none());
         eta.reset(0, Duration::from_secs(3));
         assert!(eta.remaining(0, 100).is_none());
+        eta.update(20, Duration::from_secs(4), PERIOD);
+        assert_eq!(eta.remaining(20, 100).unwrap().to_string(), "4s");
     }
 
     #[test]

@@ -72,11 +72,18 @@ impl<F: Fn(&mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display for DisplayFn<F
     }
 }
 
+/// Holds the product of two `usize` values. A `u128` division adds code to a 32-bit firmware, so it is
+/// only used where `usize` needs it.
+#[cfg(target_pointer_width = "64")]
+type Product = u128;
+#[cfg(not(target_pointer_width = "64"))]
+type Product = u64;
+
 /// Returns the number of filled columns of a bar `width` columns wide, and whether the last one is the `>` tip.
 ///
 /// Column `i` is filled when `i * max / width < progress`, which is `i < progress * width / max`.
 /// So `ceil(progress * width / max)` columns are filled. The last filled column is the tip, unless
-/// `progress > max`. The products are computed in `u128`, because they can overflow `usize`.
+/// `progress > max`. The products are computed in [`Product`], because they can overflow `usize`.
 fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
     if progress == 0 || width == 0 {
         return (0, false);
@@ -84,8 +91,8 @@ fn filled_columns(progress: usize, max: usize, width: usize) -> (usize, bool) {
     let filled = if max == 0 {
         width
     } else {
-        let scaled = progress as u128 * width as u128;
-        scaled.div_ceil(max as u128).min(width as u128) as usize
+        let scaled = progress as Product * width as Product;
+        scaled.div_ceil(max as Product).min(width as Product) as usize
     };
     (filled, progress <= max)
 }
@@ -97,8 +104,8 @@ fn bounds(p: usize, max: usize, width: usize, style: &ProgressStyle) -> (usize, 
     if matches!(style, ProgressStyle::Number) {
         return (p, p);
     }
-    let m = max as u128;
-    let w = width as u128;
+    let m = max as Product;
+    let w = width as Product;
     let (mut lo, mut hi) = if width == 0 {
         (0, usize::MAX)
     } else if p == 0 {
@@ -107,13 +114,13 @@ fn bounds(p: usize, max: usize, width: usize, style: &ProgressStyle) -> (usize, 
         (max + 1, usize::MAX)
     } else {
         // ceil(p*w/m) == k iff (k-1)*m < p*w <= k*m.
-        let k = (p as u128 * w).div_ceil(m);
+        let k = (p as Product * w).div_ceil(m);
         (((k - 1) * m / w) as usize + 1, (k * m / w) as usize)
     };
     if max != 0 && matches!(style, ProgressStyle::Percentage) {
         // Intersect with the interval for the displayed (saturating) percentage.
-        let limit = usize::MAX as u128;
-        let q = (p as u128 * 100 / m).min(limit);
+        let limit = usize::MAX as Product;
+        let q = (p as Product * 100 / m).min(limit);
         lo = lo.max((q * m).div_ceil(100) as usize);
         if q < limit {
             hi = hi.min((((q + 1) * m - 1) / 100).min(limit) as usize);
@@ -526,7 +533,7 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
                 write_decimal(out, self.max)?;
             }
             ProgressStyle::Percentage => if self.max != 0 {
-                let percentage = self.progress as u128 * 100 / self.max as u128;
+                let percentage = self.progress as Product * 100 / self.max as Product;
                 write_decimal(out, usize::try_from(percentage).unwrap_or(usize::MAX))?;
                 out.write_char('%')?;
             }

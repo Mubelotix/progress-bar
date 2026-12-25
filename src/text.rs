@@ -61,8 +61,8 @@ pub(crate) fn write_decimal(out: &mut dyn Write, mut value: usize) -> fmt::Resul
     // `get` can't fail, because `start` is in bounds.
     // SAFETY: the buffer only holds zeros and ASCII digits, which are valid UTF-8. The checked
     // conversion would link the UTF-8 validator, about 600 bytes on a Cortex-M4.
-    let text = digits.get(start..).map(|digits| unsafe { core::str::from_utf8_unchecked(digits) });
-    out.write_str(text.unwrap_or_default())
+    let digits = digits.get(start..).unwrap_or_default();
+    out.write_str(unsafe { core::str::from_utf8_unchecked(digits) })
 }
 
 #[cfg(test)]

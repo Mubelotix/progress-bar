@@ -829,6 +829,29 @@ mod tests {
     }
 
     #[test]
+    fn numbers_are_written_whole_and_nothing_empty() {
+        #[derive(Default)]
+        struct Writes(std::vec::Vec<String>);
+        impl Write for Writes {
+            fn write_str(&mut self, s: &str) -> fmt::Result {
+                self.0.push(s.into());
+                Ok(())
+            }
+        }
+        impl Output for Writes {}
+
+        let mut pb = ProgressBar::<_, _, &str>::with_output(100_000, Writes::default(), NoClock);
+        pb.set_colors(false);
+        pb.set_action_from("Copy", Color::Blue, Style::Bold);
+        pb.set_progress(12_345);
+        pb.print_info("Done", "batch", Color::Green, Style::Bold);
+        let writes = pb.into_output().0;
+        assert!(writes.iter().all(|s| !s.is_empty()), "{writes:?}");
+        assert!(writes.iter().any(|s| s == "12345"), "{writes:?}");
+        assert!(writes.iter().any(|s| s == "100000"), "{writes:?}");
+    }
+
+    #[test]
     fn redraw_period() {
         let time = Cell::new(Duration::ZERO);
         let mut pb = ProgressBar::<_, _, &str>::with_output(100, String::new(), || time.get());

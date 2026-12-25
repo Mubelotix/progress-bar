@@ -10,6 +10,7 @@ pub mod style;
 pub mod output;
 pub mod clock;
 mod eta;
+mod text;
 
 #[cfg(feature = "std")]
 pub mod global;

@@ -399,9 +399,10 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
         self.display();
     }
 
-    /// Returns the SGR escape sequence `code`, or nothing if colors are disabled.
-    fn sgr(&self, code: &'static str) -> &'static str {
-        if self.ansi && self.colors { code } else { "" }
+    /// Writes the SGR escape sequence `code`, unless colors are disabled.
+    fn write_sgr(&self, out: &mut dyn Write, code: &str) -> fmt::Result {
+        // don't pass an empty string on, as a driver could start an empty transfer
+        if self.ansi && self.colors { out.write_str(code) } else { Ok(()) }
     }
 
     #[cfg(feature = "logger")]
@@ -423,10 +424,10 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 
     fn write_info(&self, info_name: &str, text: impl fmt::Display, info_color: Color, info_style: Style) {
         let line = DisplayFn(|f| {
-            f.write_str(self.sgr(info_style.code()))?;
-            f.write_str(self.sgr(info_color.code()))?;
+            self.write_sgr(f, info_style.code())?;
+            self.write_sgr(f, info_color.code())?;
             write_sized(f, info_name, self.action_width)?;
-            f.write_str(self.sgr(RESET))?;
+            self.write_sgr(f, RESET)?;
             f.write_char(' ')?;
             fmt::Display::fmt(&text, f)?;
             f.write_str(if self.ansi { "\x1B[K\n" } else { "\n" })
@@ -507,13 +508,13 @@ impl<W: Output, C: Clock, A: AsRef<str>> ProgressBar<W, C, A> {
 
     /// Writes the bar line.
     fn render(&self, out: &mut dyn Write, remaining: Option<Remaining>) -> fmt::Result {
-        out.write_str(self.sgr(self.action_style.code()))?;
-        out.write_str(self.sgr(self.action_color.code()))?;
+        self.write_sgr(out, self.action_style.code())?;
+        self.write_sgr(out, self.action_color.code())?;
         if let Some(action) = &self.action {
             write_sized(out, action.as_ref(), self.action_width)?;
         }
         if self.ansi {
-            out.write_str(self.sgr(RESET))?;
+            self.write_sgr(out, RESET)?;
             out.write_str("\x1B[K")?;
         }
 

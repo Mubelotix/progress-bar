@@ -25,6 +25,17 @@ jobs:
     - name: Run tests
       run: cargo test --verbose --all-features
 
+  test_32_bit:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install 32-bit target
+      run: rustup target add i686-unknown-linux-musl
+    - name: Run tests where usize has 32 bits
+      run: cargo test --verbose --all-features --target i686-unknown-linux-musl
+
   no_std:
 
     runs-on: ubuntu-latest

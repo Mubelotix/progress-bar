@@ -44,19 +44,25 @@ pub(crate) fn write_sized(out: &mut dyn Write, text: &str, width: usize) -> fmt:
 }
 
 /// Writes `value` in decimal.
-pub(crate) fn write_decimal(out: &mut dyn Write, value: usize) -> fmt::Result {
-    // the largest power of ten that is not greater than `value`, so it can't overflow
-    let mut divisor = 1;
-    while value / divisor >= 10 {
-        divisor *= 10;
-    }
-    loop {
-        out.write_char(char::from(b'0' + (value / divisor % 10) as u8))?;
-        if divisor == 1 {
-            return Ok(());
+///
+/// The number is written in one call, so that a driver doesn't start one transfer per digit.
+pub(crate) fn write_decimal(out: &mut dyn Write, mut value: usize) -> fmt::Result {
+    // `usize::MAX` has 20 digits on 64-bit targets
+    let mut digits = [0; 20];
+    let mut start = digits.len();
+    for (index, digit) in digits.iter_mut().enumerate().rev() {
+        *digit = b'0' + (value % 10) as u8;
+        start = index;
+        value /= 10;
+        if value == 0 {
+            break;
         }
-        divisor /= 10;
     }
+    // `get` can't fail, because `start` is in bounds.
+    // SAFETY: the buffer only holds zeros and ASCII digits, which are valid UTF-8. The checked
+    // conversion would link the UTF-8 validator, about 600 bytes on a Cortex-M4.
+    let text = digits.get(start..).map(|digits| unsafe { core::str::from_utf8_unchecked(digits) });
+    out.write_str(text.unwrap_or_default())
 }
 
 #[cfg(test)]
